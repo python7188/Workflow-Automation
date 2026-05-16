@@ -1,0 +1,891 @@
+{
+  "name": "🚀 Lead-Finder + AI-Research + Auto-Outreach (FREE)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
+        }
+      },
+      "id": "node-trigger",
+      "name": "⏱ Every 5 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        100,
+        400
+      ],
+      "notes": "Runs every 5 min. Picks up to 10 rows with status=new per run."
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "value": "={{$env.GOOGLE_SHEET_ID}}"
+        },
+        "sheetName": "Leads",
+        "options": {
+          "returnAllMatches": true
+        }
+      },
+      "id": "node-read-sheets",
+      "name": "📋 Read Google Sheets",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        300,
+        400
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "sheets-cred",
+          "name": "Google Sheets OAuth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "new",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ]
+        }
+      },
+      "id": "node-filter-new",
+      "name": "🔍 Filter status = new",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2,
+      "position": [
+        500,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Cap at 10 rows per run (HTML spec)\nconst items = $input.all();\nconst batch = items.slice(0, 10);\nreturn batch.map((item, i) => ({\n  json: {\n    business_name: item.json.business_name || '',\n    location: item.json.location || '',\n    category: item.json.category || 'business',\n    row_number: item.json.row_number || (i + 2)\n  }\n}));"
+      },
+      "id": "node-cap-batch",
+      "name": "✂️ Cap Batch at 10",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        700,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build batch payload for /batch-enrich\nconst items = $input.all();\nreturn [{\n  json: {\n    businesses: items.map(i => i.json),\n    max_batch: 10\n  }\n}];"
+      },
+      "id": "node-build-enrich-payload",
+      "name": "📦 Build Enrich Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        900,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:8000/batch-enrich",
+        "sendBody": true,
+        "contentType": "json",
+        "body": {
+          "mode": "raw",
+          "rawBody": "={{ JSON.stringify($json) }}"
+        },
+        "options": {
+          "timeout": 120000,
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "node-call-enrich",
+      "name": "🗺️ Python: Batch Enrich",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1100,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "check-200",
+              "leftValue": "={{ $json.statusCode }}",
+              "rightValue": "200",
+              "operator": {
+                "type": "number",
+                "operation": "lte"
+              }
+            }
+          ]
+        }
+      },
+      "id": "node-enrich-ok",
+      "name": "✅ Enrich OK?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1300,
+        400
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Split enriched results into individual items for Sheets update\nconst response = $input.first().json;\nconst results = response.results || [];\nreturn results.map(r => ({ json: r }));"
+      },
+      "id": "node-split-enrich",
+      "name": "🔀 Split Enriched",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1500,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "value": "={{$env.GOOGLE_SHEET_ID}}"
+        },
+        "sheetName": "Leads",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "values": {
+            "status": "={{ $json.status }}",
+            "address": "={{ $json.address }}",
+            "phone": "={{ $json.phone }}",
+            "website": "={{ $json.website }}",
+            "email": "={{ $json.email }}",
+            "rating": "={{ $json.rating }}",
+            "review_count": "={{ $json.review_count }}",
+            "types": "={{ $json.types }}",
+            "social_links": "={{ JSON.stringify($json.social_links) }}",
+            "whatsapp_link": "={{ $json.whatsapp_link }}",
+            "maps_url": "={{ $json.maps_url }}",
+            "error_message": "={{ $json.error_message }}"
+          },
+          "matchingColumns": [
+            "row_number"
+          ]
+        }
+      },
+      "id": "node-write-enrich",
+      "name": "📝 Update Sheets: Enriched",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1700,
+        300
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "sheets-cred",
+          "name": "Google Sheets OAuth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Filter only successfully enriched rows for analysis\nconst items = $input.all();\nreturn items.filter(i => i.json.status === 'enriched');"
+      },
+      "id": "node-filter-enriched",
+      "name": "🔍 Keep Enriched Only",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1900,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nreturn [{ json: { businesses: items.map(i => i.json), max_batch: 10 } }];"
+      },
+      "id": "node-build-analyze-payload",
+      "name": "📦 Build Analyze Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2100,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:8000/batch-analyze",
+        "sendBody": true,
+        "contentType": "json",
+        "body": {
+          "mode": "raw",
+          "rawBody": "={{ JSON.stringify($json) }}"
+        },
+        "options": {
+          "timeout": 300000,
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "node-call-analyze",
+      "name": "🤖 Python: Batch Analyze",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2300,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $input.first().json;\nconst results = response.results || [];\nreturn results.map(r => ({ json: r }));"
+      },
+      "id": "node-split-analyze",
+      "name": "🔀 Split Analyzed",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2500,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "value": "={{$env.GOOGLE_SHEET_ID}}"
+        },
+        "sheetName": "Leads",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "values": {
+            "status": "={{ $json.status }}",
+            "strengths": "={{ Array.isArray($json.strengths) ? $json.strengths.join(' | ') : '' }}",
+            "weaknesses": "={{ Array.isArray($json.weaknesses) ? $json.weaknesses.join(' | ') : '' }}",
+            "value_prop": "={{ $json.value_prop }}",
+            "tone": "={{ $json.tone }}",
+            "analysis_raw": "={{ $json.analysis_raw }}",
+            "error_message": "={{ $json.error_message }}"
+          },
+          "matchingColumns": [
+            "row_number"
+          ]
+        }
+      },
+      "id": "node-write-analyze",
+      "name": "📝 Update Sheets: Analyzed",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        2700,
+        300
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "sheets-cred",
+          "name": "Google Sheets OAuth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nconst analyzed = items.filter(i => i.json.status === 'analyzed');\nreturn [{ json: { businesses: analyzed.map(i => i.json), max_batch: 10 } }];"
+      },
+      "id": "node-build-msg-payload",
+      "name": "📦 Build Messages Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2900,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:8000/batch-messages",
+        "sendBody": true,
+        "contentType": "json",
+        "body": {
+          "mode": "raw",
+          "rawBody": "={{ JSON.stringify($json) }}"
+        },
+        "options": {
+          "timeout": 300000,
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "node-call-messages",
+      "name": "✉️ Python: Generate Messages",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3100,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const response = $input.first().json;\nconst results = response.results || [];\nreturn results.map(r => ({ json: r }));"
+      },
+      "id": "node-split-messages",
+      "name": "🔀 Split Messages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3300,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "value": "={{$env.GOOGLE_SHEET_ID}}"
+        },
+        "sheetName": "Leads",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "values": {
+            "status": "={{ $json.status }}",
+            "email_subject": "={{ $json.email_subject }}",
+            "email_body": "={{ $json.email_body }}",
+            "whatsapp": "={{ $json.whatsapp }}",
+            "whatsapp_link": "={{ $json.whatsapp_link }}",
+            "instagram_dm": "={{ $json.instagram_dm }}",
+            "facebook_dm": "={{ $json.facebook_dm }}",
+            "linkedin_message": "={{ $json.linkedin_message }}"
+          },
+          "matchingColumns": [
+            "row_number"
+          ]
+        }
+      },
+      "id": "node-write-messages",
+      "name": "📝 Update Sheets: Messages",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        3500,
+        300
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "sheets-cred",
+          "name": "Google Sheets OAuth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "has-email",
+              "leftValue": "={{ $json.email }}",
+              "rightValue": "Not found",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              }
+            },
+            {
+              "id": "has-email-body",
+              "leftValue": "={{ $json.email_body }}",
+              "rightValue": "",
+              "operator": {
+                "type": "string",
+                "operation": "notEmpty"
+              }
+            },
+            {
+              "id": "msg-ready",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "messages_ready",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ]
+        }
+      },
+      "id": "node-check-email",
+      "name": "📧 Has Valid Email?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        3700,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Read email counter from Sheets col 'email_count_today'\n// Pass it to /send-email so API can guard at 480/day\nconst item = $input.first().json;\nreturn [{\n  json: {\n    to_address: item.email,\n    subject: item.email_subject || 'Quick question about your business',\n    body: item.email_body || '',\n    email_count_today: parseInt(item.email_count_today || '0'),\n    row_number: item.row_number\n  }\n}];"
+      },
+      "id": "node-prep-email",
+      "name": "🔧 Prep Email Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3900,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://localhost:8000/send-email",
+        "sendBody": true,
+        "contentType": "json",
+        "body": {
+          "mode": "raw",
+          "rawBody": "={{ JSON.stringify($json) }}"
+        },
+        "options": {
+          "timeout": 30000,
+          "response": {
+            "response": {
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "node-send-email",
+      "name": "📤 Send Email (Gmail SMTP)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4100,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Determine final status based on send result\nconst result = $input.first().json;\nconst rowNum = $node['🔧 Prep Email Data'].json.row_number;\nconst sent = result.status === 'sent';\nreturn [{\n  json: {\n    row_number: rowNum,\n    status: sent ? 'sent' : (result.status || 'email_failed'),\n    email_sent: sent ? 'YES' : 'NO',\n    email_error: result.error || ''\n  }\n}];"
+      },
+      "id": "node-check-send-result",
+      "name": "✅ Check Send Result",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4300,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "value": "={{$env.GOOGLE_SHEET_ID}}"
+        },
+        "sheetName": "Leads",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "values": {
+            "status": "={{ $json.status }}",
+            "email_sent": "={{ $json.email_sent }}",
+            "email_error": "={{ $json.email_error }}"
+          },
+          "matchingColumns": [
+            "row_number"
+          ]
+        }
+      },
+      "id": "node-mark-sent",
+      "name": "✅ Mark status = sent",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        4500,
+        200
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "sheets-cred",
+          "name": "Google Sheets OAuth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "value": "={{$env.GOOGLE_SHEET_ID}}"
+        },
+        "sheetName": "Leads",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "values": {
+            "status": "messages_ready",
+            "email_sent": "SKIP – no email"
+          },
+          "matchingColumns": [
+            "row_number"
+          ]
+        }
+      },
+      "id": "node-no-email",
+      "name": "⏭ No Email – Mark Ready",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        3900,
+        420
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "sheets-cred",
+          "name": "Google Sheets OAuth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "value": "={{$env.GOOGLE_SHEET_ID}}"
+        },
+        "sheetName": "Leads",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "values": {
+            "status": "error",
+            "error_message": "={{ $json.message || 'Enrichment API call failed' }}"
+          },
+          "matchingColumns": [
+            "row_number"
+          ]
+        }
+      },
+      "id": "node-enrich-error",
+      "name": "❌ Mark Enrich Error",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1500,
+        560
+      ],
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "sheets-cred",
+          "name": "Google Sheets OAuth"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "⏱ Every 5 Minutes": {
+      "main": [
+        [
+          {
+            "node": "📋 Read Google Sheets",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📋 Read Google Sheets": {
+      "main": [
+        [
+          {
+            "node": "🔍 Filter status = new",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔍 Filter status = new": {
+      "main": [
+        [
+          {
+            "node": "✂️ Cap Batch at 10",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "✂️ Cap Batch at 10": {
+      "main": [
+        [
+          {
+            "node": "📦 Build Enrich Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📦 Build Enrich Payload": {
+      "main": [
+        [
+          {
+            "node": "🗺️ Python: Batch Enrich",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🗺️ Python: Batch Enrich": {
+      "main": [
+        [
+          {
+            "node": "✅ Enrich OK?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "✅ Enrich OK?": {
+      "main": [
+        [
+          {
+            "node": "🔀 Split Enriched",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "❌ Mark Enrich Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔀 Split Enriched": {
+      "main": [
+        [
+          {
+            "node": "📝 Update Sheets: Enriched",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📝 Update Sheets: Enriched": {
+      "main": [
+        [
+          {
+            "node": "🔍 Keep Enriched Only",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔍 Keep Enriched Only": {
+      "main": [
+        [
+          {
+            "node": "📦 Build Analyze Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📦 Build Analyze Payload": {
+      "main": [
+        [
+          {
+            "node": "🤖 Python: Batch Analyze",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🤖 Python: Batch Analyze": {
+      "main": [
+        [
+          {
+            "node": "🔀 Split Analyzed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔀 Split Analyzed": {
+      "main": [
+        [
+          {
+            "node": "📝 Update Sheets: Analyzed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📝 Update Sheets: Analyzed": {
+      "main": [
+        [
+          {
+            "node": "📦 Build Messages Payload",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📦 Build Messages Payload": {
+      "main": [
+        [
+          {
+            "node": "✉️ Python: Generate Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "✉️ Python: Generate Messages": {
+      "main": [
+        [
+          {
+            "node": "🔀 Split Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔀 Split Messages": {
+      "main": [
+        [
+          {
+            "node": "📝 Update Sheets: Messages",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📝 Update Sheets: Messages": {
+      "main": [
+        [
+          {
+            "node": "📧 Has Valid Email?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📧 Has Valid Email?": {
+      "main": [
+        [
+          {
+            "node": "🔧 Prep Email Data",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "⏭ No Email – Mark Ready",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "🔧 Prep Email Data": {
+      "main": [
+        [
+          {
+            "node": "📤 Send Email (Gmail SMTP)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "📤 Send Email (Gmail SMTP)": {
+      "main": [
+        [
+          {
+            "node": "✅ Check Send Result",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "✅ Check Send Result": {
+      "main": [
+        [
+          {
+            "node": "✅ Mark status = sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner",
+    "errorWorkflow": ""
+  },
+  "tags": [
+    {
+      "name": "lead-finder"
+    },
+    {
+      "name": "free-tier"
+    },
+    {
+      "name": "gemini"
+    },
+    {
+      "name": "google-maps"
+    }
+  ]
+}
