@@ -8,13 +8,13 @@ What we extract per business:
   address, phone, website, rating, review_count, types, photos_url
 """
 
+import time
 import logging
 from typing import Optional
 
 import googlemaps
 
 from config import config
-from utils.rate_limiter import google_maps_limiter
 from utils.retry import retry_on_failure
 
 logger = logging.getLogger(__name__)
@@ -57,8 +57,9 @@ def enrich_business_from_maps(name: str, location: str, category: str) -> dict:
     }
 
     try:
-        # Respect rate limit BEFORE calling API
-        google_maps_limiter.wait()
+        # 0.2s guard between Maps calls — simple and safe.
+        # Daily budget is enforced by the Redis daily counter in rate_limiter.py.
+        time.sleep(0.2)
 
         client = _get_client()
         query = f"{name} {category} {location}"
@@ -81,7 +82,7 @@ def enrich_business_from_maps(name: str, location: str, category: str) -> dict:
         result["maps_url"] = f"https://maps.google.com/?cid={place_id}"
 
         # --- Step 2: Place Details → enrich with all fields ---
-        google_maps_limiter.wait()
+        time.sleep(0.2)
         details_response = client.place(
             place_id=place_id,
             fields=[

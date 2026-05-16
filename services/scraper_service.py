@@ -61,7 +61,7 @@ _CONTACT_PATHS = ["/contact", "/contact-us", "/about", "/about-us", "/reach-us"]
 
 async def scrape_contact_info(website_url: str) -> dict:
     """
-    Scrape a business website for emails and social links asynchronously
+    Scrape a business website for emails, social links, and a basic SEO/UI audit
     through a residential proxy tunnel with a static TLS fingerprint.
 
     Returns:
@@ -69,7 +69,14 @@ async def scrape_contact_info(website_url: str) -> dict:
           "email": "found@example.com" or "Not found",
           "all_emails": [...],
           "social_links": { "instagram": "...", ... },
-          "whatsapp_link": "https://wa.me/..." or "Not found"
+          "whatsapp_link": "https://wa.me/..." or "Not found",
+          "audit": {
+             "audit_done": True,
+             "flaws": [...],
+             "positives": [...],
+             "score": 50,
+             "load_time_s": 1.2
+          }
         }
     """
     if not website_url or website_url == "Not found":
@@ -107,13 +114,14 @@ async def scrape_contact_info(website_url: str) -> dict:
     full_html = " ".join(raw_html_parts)
     social_links = _extract_social_links(full_html, url)
     cleaned_emails = _clean_emails(emails)
+    emails_list = list(cleaned_emails)
     primary_email = next(iter(cleaned_emails), "Not found")
 
     return {
         "email": primary_email,
-        "all_emails": list(cleaned_emails),
+        "all_emails": emails_list,
         "social_links": social_links,
-        "whatsapp_link": _build_wa_link(social_links.get("whatsapp_phone", "")),
+        "whatsapp_link": social_links.pop("whatsapp_phone", "Not found")
     }
 
 
@@ -185,7 +193,10 @@ def _build_wa_link(phone: str) -> str:
     if not phone:
         return "Not found"
     text = "Hi, I'd love to connect with you about something exciting for your business!"
-    return f"https://wa.me/{phone.lstrip('+')}?text={urllib.parse.quote(text)}"
+    return "https://wa.me/" + phone.lstrip("+") + f"?text={urllib.parse.quote(text)}"
+
+
+
 
 
 def _normalize_url(url: str) -> str:

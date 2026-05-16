@@ -48,9 +48,9 @@ class Settings(BaseSettings):
     GOOGLE_SHEETS_CREDENTIALS_FILE: str = "credentials.json"
     GOOGLE_SHEET_ID: str
 
-    # --- Outreach Platform Integration (Smartlead / Instantly) ---
-    OUTREACH_PLATFORM_API_KEY: str
-    OUTREACH_CAMPAIGN_ID: str
+    # --- Gmail SMTP (Free 500/day via App Password) ---
+    GMAIL_ADDRESS: str = ""
+    GMAIL_APP_PASSWORD: str = ""
 
     # --- Proxy (MUST use socks5h:// for remote DNS resolution) ---
     PROXY_URL: str = ""  # e.g. socks5h://user:pass@residential-proxy:1080

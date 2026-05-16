@@ -1,0 +1,298 @@
+{
+  "name": "🔔 Lead-Finder: Callback Receiver (Webhook → Sheets)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-finder-callback",
+        "options": {
+          "rawBody": false
+        }
+      },
+      "id": "node-webhook",
+      "name": "🔔 Webhook: Receive Callback",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [100, 400],
+      "webhookId": "lead-finder-callback",
+      "notes": "Worker POSTs here after processing each batch. Payload: { type: 'enrich'|'analyze'|'messages'|'outreach', results: [...] }"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract the callback type and results array\nconst body = $input.first().json.body || $input.first().json;\nconst callbackType = body.type || 'unknown';\nconst results = body.results || [];\n\n// Pass each result as a separate item with the callback type attached\nreturn results.map(r => ({\n  json: { ...r, _callback_type: callbackType }\n}));"
+      },
+      "id": "node-split-results",
+      "name": "🔀 Split Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [300, 400]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "or",
+          "conditions": [
+            {
+              "id": "is-enrich",
+              "leftValue": "={{ $json._callback_type }}",
+              "rightValue": "enrich",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ]
+        }
+      },
+      "id": "node-is-enrich",
+      "name": "🗺️ Is Enrich?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [500, 250]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "or",
+          "conditions": [
+            {
+              "id": "is-analyze",
+              "leftValue": "={{ $json._callback_type }}",
+              "rightValue": "analyze",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ]
+        }
+      },
+      "id": "node-is-analyze",
+      "name": "🤖 Is Analyze?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [500, 450]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "or",
+          "conditions": [
+            {
+              "id": "is-messages",
+              "leftValue": "={{ $json._callback_type }}",
+              "rightValue": "messages",
+              "operator": { "type": "string", "operation": "equals" }
+            }
+          ]
+        }
+      },
+      "id": "node-is-messages",
+      "name": "✉️ Is Messages?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [500, 650]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": { "value": "={{$env.GOOGLE_SHEET_ID}}" },
+        "sheetName": "Leads",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "values": {
+            "status": "={{ $json.status }}",
+            "address": "={{ $json.address }}",
+            "phone": "={{ $json.phone }}",
+            "website": "={{ $json.website }}",
+            "email": "={{ $json.email }}",
+            "rating": "={{ $json.rating }}",
+            "review_count": "={{ $json.review_count }}",
+            "types": "={{ $json.types }}",
+            "social_links": "={{ JSON.stringify($json.social_links || {}) }}",
+            "whatsapp_link": "={{ $json.whatsapp_link }}",
+            "maps_url": "={{ $json.maps_url }}",
+            "error_message": "={{ $json.error_message || '' }}"
+          },
+          "matchingColumns": ["row_number"]
+        }
+      },
+      "id": "node-write-enrich",
+      "name": "📝 Sheets: Enriched Data",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [750, 150],
+      "credentials": {
+        "googleSheetsOAuth2Api": { "id": "sheets-cred", "name": "Google Sheets OAuth" }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// After enriched data is written, fire the next stage\nconst items = $input.all();\nconst enriched = items.filter(i => i.json.status === 'enriched');\nif (enriched.length === 0) return [];\n\nconst payload = {\n  businesses: enriched.map(i => i.json),\n  max_batch: 10\n};\n\n// Fire /batch-analyze\nconst resp = await this.helpers.httpRequest({\n  method: 'POST',\n  url: 'http://localhost:8000/batch-analyze',\n  body: payload,\n  headers: { 'Authorization': 'Bearer ' + ($env.API_BEARER_TOKEN || '') },\n  json: true,\n  timeout: 10000\n});\n\nreturn [{ json: { fired: 'batch-analyze', count: enriched.length, response: resp } }];"
+      },
+      "id": "node-fire-analyze",
+      "name": "🚀 Fire /batch-analyze",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1000, 150],
+      "notes": "Chains the pipeline: after enrich callback, fires analyze."
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": { "value": "={{$env.GOOGLE_SHEET_ID}}" },
+        "sheetName": "Leads",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "values": {
+            "status": "={{ $json.status }}",
+            "strengths": "={{ Array.isArray($json.strengths) ? $json.strengths.join(' | ') : '' }}",
+            "weaknesses": "={{ Array.isArray($json.weaknesses) ? $json.weaknesses.join(' | ') : '' }}",
+            "value_prop": "={{ $json.value_prop }}",
+            "tone": "={{ $json.tone }}",
+            "error_message": "={{ $json.error_message || '' }}"
+          },
+          "matchingColumns": ["row_number"]
+        }
+      },
+      "id": "node-write-analyze",
+      "name": "📝 Sheets: Analyzed Data",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [750, 400],
+      "credentials": {
+        "googleSheetsOAuth2Api": { "id": "sheets-cred", "name": "Google Sheets OAuth" }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// After analyzed data is written, fire the next stage\nconst items = $input.all();\nconst analyzed = items.filter(i => i.json.status === 'analyzed');\nif (analyzed.length === 0) return [];\n\nconst payload = {\n  businesses: analyzed.map(i => i.json),\n  max_batch: 10\n};\n\nconst resp = await this.helpers.httpRequest({\n  method: 'POST',\n  url: 'http://localhost:8000/batch-messages',\n  body: payload,\n  headers: { 'Authorization': 'Bearer ' + ($env.API_BEARER_TOKEN || '') },\n  json: true,\n  timeout: 10000\n});\n\nreturn [{ json: { fired: 'batch-messages', count: analyzed.length, response: resp } }];"
+      },
+      "id": "node-fire-messages",
+      "name": "🚀 Fire /batch-messages",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1000, 400]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": { "value": "={{$env.GOOGLE_SHEET_ID}}" },
+        "sheetName": "Leads",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "values": {
+            "status": "={{ $json.status }}",
+            "email_subject": "={{ $json.email_subject }}",
+            "email_body": "={{ $json.email_body }}",
+            "whatsapp": "={{ $json.whatsapp }}",
+            "instagram_dm": "={{ $json.instagram_dm }}",
+            "facebook_dm": "={{ $json.facebook_dm }}",
+            "linkedin_message": "={{ $json.linkedin_message }}"
+          },
+          "matchingColumns": ["row_number"]
+        }
+      },
+      "id": "node-write-messages",
+      "name": "📝 Sheets: Messages Data",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [750, 600],
+      "credentials": {
+        "googleSheetsOAuth2Api": { "id": "sheets-cred", "name": "Google Sheets OAuth" }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// After messages are written, fire outreach for rows with valid email\nconst items = $input.all();\nconst ready = items.filter(i => i.json.status === 'messages_ready' && i.json.email && i.json.email !== 'Not found');\nif (ready.length === 0) return [];\n\nconst payload = {\n  businesses: ready.map(i => i.json),\n  max_batch: 10\n};\n\nconst resp = await this.helpers.httpRequest({\n  method: 'POST',\n  url: 'http://localhost:8000/batch-outreach',\n  body: payload,\n  headers: { 'Authorization': 'Bearer ' + ($env.API_BEARER_TOKEN || '') },\n  json: true,\n  timeout: 10000\n});\n\nreturn [{ json: { fired: 'batch-outreach', count: ready.length, response: resp } }];"
+      },
+      "id": "node-fire-outreach",
+      "name": "🚀 Fire /batch-outreach",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1000, 600]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Handle outreach callbacks — final stage, just write to sheets\nconst item = $input.first().json;\nreturn [{ json: item }];"
+      },
+      "id": "node-outreach-passthrough",
+      "name": "📋 Outreach Results",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [750, 850]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": { "value": "={{$env.GOOGLE_SHEET_ID}}" },
+        "sheetName": "Leads",
+        "columns": {
+          "mappingMode": "defineBelow",
+          "values": {
+            "status": "={{ $json.status }}",
+            "email_sent": "={{ $json.status === 'sent' ? 'YES' : 'NO' }}",
+            "email_error": "={{ $json.error_message || '' }}"
+          },
+          "matchingColumns": ["row_number"]
+        }
+      },
+      "id": "node-write-outreach",
+      "name": "📝 Sheets: Outreach Status",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [1000, 850],
+      "credentials": {
+        "googleSheetsOAuth2Api": { "id": "sheets-cred", "name": "Google Sheets OAuth" }
+      }
+    }
+  ],
+  "connections": {
+    "🔔 Webhook: Receive Callback": {
+      "main": [[{ "node": "🔀 Split Results", "type": "main", "index": 0 }]]
+    },
+    "🔀 Split Results": {
+      "main": [
+        [
+          { "node": "🗺️ Is Enrich?", "type": "main", "index": 0 },
+          { "node": "🤖 Is Analyze?", "type": "main", "index": 0 },
+          { "node": "✉️ Is Messages?", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "🗺️ Is Enrich?": {
+      "main": [
+        [{ "node": "📝 Sheets: Enriched Data", "type": "main", "index": 0 }],
+        []
+      ]
+    },
+    "📝 Sheets: Enriched Data": {
+      "main": [[{ "node": "🚀 Fire /batch-analyze", "type": "main", "index": 0 }]]
+    },
+    "🤖 Is Analyze?": {
+      "main": [
+        [{ "node": "📝 Sheets: Analyzed Data", "type": "main", "index": 0 }],
+        []
+      ]
+    },
+    "📝 Sheets: Analyzed Data": {
+      "main": [[{ "node": "🚀 Fire /batch-messages", "type": "main", "index": 0 }]]
+    },
+    "✉️ Is Messages?": {
+      "main": [
+        [{ "node": "📝 Sheets: Messages Data", "type": "main", "index": 0 }],
+        [{ "node": "📋 Outreach Results", "type": "main", "index": 0 }]
+      ]
+    },
+    "📝 Sheets: Messages Data": {
+      "main": [[{ "node": "🚀 Fire /batch-outreach", "type": "main", "index": 0 }]]
+    },
+    "📋 Outreach Results": {
+      "main": [[{ "node": "📝 Sheets: Outreach Status", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "tags": [
+    { "name": "lead-finder" },
+    { "name": "callback-receiver" },
+    { "name": "async-202" }
+  ]
+}
